@@ -15,16 +15,12 @@
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-import torch
-
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
-from setuptools.command.build_py import build_py as _build_py
 
 # Convert distutils Windows platform specifiers to CMake -A arguments
 PLAT_TO_CMAKE = {
@@ -67,16 +63,8 @@ class CMakeBuild(build_ext):
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}{os.sep}",
             f"-DPYTHON_EXECUTABLE={sys.executable}",
             f"-DCMAKE_BUILD_TYPE={cfg}",  # not used on MSVC, but no harm
-            f"-DTORCH_CMAKE_PREFIX_PATH={torch.utils.cmake_prefix_path}",
         ]
         build_args = []
-
-        minimal_build_env = os.environ.get("ARCTIC_MINIMAL_BUILD",
-                                           "").lower() in ("1", "true", "on")
-        if minimal_build_env and torch.cuda.is_available():
-            major, minor = torch.cuda.get_device_capability()
-            arch_string = f"{major}.{minor}"
-            cmake_args.append(f"-DTORCH_CUDA_ARCH_LIST={arch_string}")
 
         # Adding CMake arguments set as environment variable
         # (needed e.g. to build for ARM OSx on conda-forge)
@@ -153,25 +141,7 @@ class CMakeBuild(build_ext):
                        check=True)
 
 
-class CompileGrpc(_build_py):
-    """Custom build command to compile .proto files before building."""
-
-    def run(self):
-        import os
-        import sys
-        sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-        from arctic_inference.embedding.generate_proto import generate_grpc_code
-        generate_grpc_code()
-        # Run the original build_py command
-        _build_py.run(self)
-
-
 ext_modules=[]
-
-if os.environ.get("ARCTIC_INFERENCE_PRECOMPILED_OPS", "").lower() in ("1", "true", "on"):
-    ext_modules.append(
-        CMakeExtension("arctic_inference.custom_ops", "csrc/custom_ops"),
-    )
 
 ext_modules.append(
      CMakeExtension("arctic_inference.suffix_decoding._C",
@@ -182,6 +152,5 @@ setup(
     ext_modules=ext_modules,
     cmdclass={
         "build_ext": CMakeBuild,
-        'build_py': CompileGrpc
     },
 )
