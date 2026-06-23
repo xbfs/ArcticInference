@@ -167,7 +167,21 @@ private:
     // most _max_depth iterations before being removed.
     Int32Map<std::deque<Node*>> _active_nodes;
 
+    struct MatchCursor {
+        Node* node = nullptr;
+        int idx = 0;
+        const int32_t* ref_data = nullptr;
+    };
+
+    bool _extend_match(MatchCursor& cursor, int32_t token);
+
     std::pair<Node*, int> _match_context(std::span<const int32_t> context);
+
+    // Match all suffixes of context ending at the last token in one forward
+    // scan. Result[i] holds the match for suffix length i + 1, or {nullptr, -1}
+    // if that suffix is not present in the tree.
+    std::vector<std::pair<Node*, int>> _match_all_suffixes(
+        std::span<const int32_t> context);
 
     Draft _speculate_path(Node* node, int idx, int max_spec_tokens,
                           float min_token_prob);
