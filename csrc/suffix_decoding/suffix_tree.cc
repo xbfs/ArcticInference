@@ -597,10 +597,16 @@ Draft SuffixTree::speculate(std::span<const int32_t> context,
                             float min_token_prob,
                             bool use_tree_spec) {
     Draft best_draft;
-    const auto suffix_matches = _match_all_suffixes(context);
-    for (int match_len = 1; match_len < static_cast<int>(context.size());
-         ++match_len) {
-        const auto& [node, idx] = suffix_matches[static_cast<size_t>(match_len - 1)];
+    const int n = static_cast<int>(context.size());
+    if (n <= 1) {
+        return best_draft;
+    }
+
+    const int max_try = std::min(n - 1, _max_depth);
+    const int32_t* ctx = context.data();
+
+    for (int match_len = 1; match_len <= max_try; ++match_len) {
+        auto [node, idx] = _match_context_ptr(ctx + n - match_len, match_len);
         if (node == nullptr) {
             break;
         }
@@ -798,80 +804,34 @@ std::string SuffixTree::_check_node_integrity(Node* node) {
     return "";
 }
 
-bool SuffixTree::_extend_match(MatchCursor& cursor, int32_t token) {
-    if (cursor.idx >= cursor.node->length) {
-        auto it = cursor.node->children.find(token);
-        if (it == cursor.node->children.end()) {
-            return false;
+std::pair<Node*, int> SuffixTree::_match_context_ptr(const int32_t* tokens,
+                                                      int len) {
+    Node* node = _root.get();
+    int idx = 0;
+    const int32_t* ref_data = nullptr;
+    for (int i = 0; i < len; ++i) {
+        const int32_t token = tokens[i];
+        if (idx >= node->length) {
+            auto it = node->children.find(token);
+            if (it == node->children.end()) {
+                return {nullptr, -1};
+            }
+            node = it->second.get();
+            ref_data = _seqs[node->ref_seq].data() + node->ref_idx;
+            idx = 0;
         }
-        cursor.node = it->second.get();
-        cursor.ref_data = _seqs[cursor.node->ref_seq].data() + cursor.node->ref_idx;
-        cursor.idx = 0;
+        if (ref_data[idx] != token) {
+            return {nullptr, -1};
+        }
+        idx++;
     }
-    assert(cursor.idx < cursor.node->length);
-    if (cursor.ref_data[cursor.idx] != token) {
-        return false;
-    }
-    cursor.idx++;
-    return true;
+    return {node, idx};
 }
 
 std::pair<Node*, int> SuffixTree::_match_context(
         std::span<const int32_t> context) {
-    MatchCursor cursor{_root.get(), 0, nullptr};
-    for (int32_t token : context) {
-        if (!_extend_match(cursor, token)) {
-            return {nullptr, -1};
-        }
-    }
-    return {cursor.node, cursor.idx};
-}
-
-std::vector<std::pair<Node*, int>> SuffixTree::_match_all_suffixes(
-        std::span<const int32_t> context) {
-    const int max_try = static_cast<int>(context.size()) - 1;
-    std::vector<std::pair<Node*, int>> results(
-        static_cast<size_t>(max_try), {nullptr, -1});
-    if (max_try <= 0) {
-        return results;
-    }
-
-    const int32_t* span = context.data() + context.size() - max_try;
-
-    struct ActiveMatch {
-        int start;
-        MatchCursor cursor;
-    };
-
-    std::vector<ActiveMatch> active;
-    std::vector<ActiveMatch> next;
-    active.reserve(static_cast<size_t>(max_try));
-    next.reserve(static_cast<size_t>(max_try));
-
-    for (int j = 0; j < max_try; ++j) {
-        const int32_t token = span[j];
-        next.clear();
-
-        MatchCursor fresh{_root.get(), 0, nullptr};
-        if (_extend_match(fresh, token)) {
-            next.push_back({j, fresh});
-        }
-
-        for (const ActiveMatch& am : active) {
-            MatchCursor cursor = am.cursor;
-            if (_extend_match(cursor, token)) {
-                next.push_back({am.start, cursor});
-            }
-        }
-
-        active.swap(next);
-    }
-
-    for (const ActiveMatch& am : active) {
-        const int match_len = max_try - am.start;
-        results[static_cast<size_t>(match_len - 1)] = {am.cursor.node, am.cursor.idx};
-    }
-    return results;
+    return _match_context_ptr(context.data(),
+                              static_cast<int>(context.size()));
 }
 
 Draft SuffixTree::_speculate_path(Node* node, int idx,
